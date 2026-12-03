@@ -21,14 +21,15 @@
 #             checkout).
 #
 # Tags come from origin via ls-remote, so a checkout with no local tags works.
-# Only the picked tags are fetched into the checkout afterwards -- never the
-# canary and backup refs a full --tags fetch would pull -- because the caller
-# walks the picked tags' trees, which needs their refs present. Exits non-zero
-# when origin has no release tags rather than silently emitting an empty
-# matrix.
+# If origin has no stable release tags (a fork that never published), fall
+# back to local refs the caller already fetched from the parent. Only the
+# picked tags are fetched from origin afterwards -- never the canary and
+# backup refs a full --tags fetch would pull -- because the caller walks the
+# picked tags' trees, which needs their refs present. Exits non-zero when
+# neither origin nor local has release tags (fork/shallow-clone case).
 #
-# Only vYYYY.M.D[.N] release tags are considered; the repo also carries
-# backup/* and one-off tags that are not releases.
+# Only stable vMAJOR.MINOR.PATCH[.N] release tags are considered (CalVer
+# and semver); the repo also carries canaries and one-off tags.
 
 set -euo pipefail
 
@@ -45,7 +46,7 @@ while [ "$#" -gt 0 ]; do
     --repo)
       [ "$#" -ge 2 ] || { echo 'error: --repo needs a value' >&2; exit 1; }
       REPO="$2"; shift 2 ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; exit 1 ;;
   esac
 done
@@ -76,13 +77,34 @@ mapfile -t tags < <(
   printf '%s\n' "$remote_tags" \
     | cut -f2 \
     | sed 's|^refs/tags/||' \
-    | grep -E '^v[0-9]{4}\.[0-9]+\.[0-9]+(\.[0-9]+)?$' \
+    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' \
     | sort -V
 )
+from_local=false
+if [ "${#tags[@]}" -eq 0 ]; then
+  # Fork origin has no release refs; the workflow fetched the parent's tags.
+  from_local=true
+  mapfile -t tags < <(git -C "$REPO" tag -l 'v*' \
+    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V)
+fi
+
+# The repo carries two stable naming series: the legacy CalVer calendar names
+# (v2026.9.24) and the current semver names (v0.23.6). sort -V compares the
+# first component numerically, so it orders the semver series below the CalVer
+# series (0 < 2026) even though the semver releases are the newer ones -- it
+# would call a September tag the newest release and never sample the current
+# one. Within a single series name order IS the chronology, so keep only the
+# newest series present.
+mapfile -t semver_tags < <(printf '%s\n' "${tags[@]}" | grep -E '^v[0-9]{1,3}\.')
+if [ "${#semver_tags[@]}" -gt 0 ]; then
+  tags=("${semver_tags[@]}")
+else
+  mapfile -t tags < <(printf '%s\n' "${tags[@]}" | grep -E '^v[0-9]{4,}\.')
+fi
 
 total="${#tags[@]}"
 if [ "$total" -eq 0 ]; then
-  echo "error: no vYYYY.M.D[.N] release tags found on origin" >&2
+  echo "error: no release tags found (fork without parent tags, or shallow clone)" >&2
   exit 1
 fi
 
@@ -116,7 +138,9 @@ refs=()
 for tag in "${picked[@]}"; do
   refs+=("+refs/tags/$tag:refs/tags/$tag")
 done
-git -C "$REPO" fetch --quiet --no-tags origin "${refs[@]}"
+if [ "$from_local" = false ]; then
+  git -C "$REPO" fetch --quiet --no-tags origin "${refs[@]}"
+fi
 
 printf '['
 for i in "${!picked[@]}"; do
