@@ -6,7 +6,7 @@ BriarForge/hermes-agent vs NousResearch/hermes-agent. This English intent ledger
 
 - Baseline: upstream release `v0.23.6` (`a6d60eda2a`); fork HEAD adds D1, D3 and this ledger.
 - Previous baseline: `v0.23.4`; sync on 2026-12-04 AWST.
-- Active divergences: D1, D3. Both re-implemented on this tag. D2 was already absorbed on `v0.22.2`.
+- Active divergences: D1, D3, D4. Both re-implemented on this tag. D2 was already absorbed on `v0.22.2`.
 
 ## D1 — Install & Update E2E on forks
 
@@ -19,6 +19,10 @@ Two naming series are live upstream at once: the legacy calendar series (`v2026.
 ## D3 — No case-colliding agent contributor files
 
 Neither `contributors/emails/agent@agents-Mac-mini.local` nor `contributors/emails/agent@Agents-Mac-mini.local` should be tracked. The stale agent IDs previously collided on case-insensitive filesystems and caused dirty checkouts and updater autostashes. On the next tag check *both* names case-insensitively; if upstream has neither, drop D3; otherwise remove both from the tree. On `v0.23.6`, the lowercase spelling returned and was removed. The uppercase spelling was absent.
+
+## D4 — Script tests must not reach the desktop session
+
+`tests/scripts/` runs the real `posix.sh`, whose `notify_fallback` showed real "Hermes update" popups on the developer's desktop. `tests/scripts/conftest.py` points `DBUS_SESSION_BUS_ADDRESS` at an unreachable path and removes `DISPLAY` and `WAYLAND_DISPLAY`. Drop it when upstream isolates these tests.
 
 ## Absorbed
 
